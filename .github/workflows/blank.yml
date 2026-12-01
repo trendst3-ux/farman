@@ -1,0 +1,465 @@
+name: Build Clipsmith APK
+
+# Run this from the Actions tab (Run workflow). The finished APK appears under Releases
+# and as a downloadable artifact on the run page.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Create the app project
+        run: |
+          set -e
+          mkdir -p clipsmith/www
+          cd clipsmith
+          cat > www/index.html <<'CLIPSMITH_HTML_END'
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+          <meta name="color-scheme" content="light dark">
+          <title>Clipsmith</title>
+          <style>
+          /* Layout: one narrow column. Prompt card on top, a film-style timecode readout while rendering, result and history below. */
+          :root{
+            --bg:#eef0f4; --card:#ffffff; --ink:#151821; --muted:#596074; --line:#d6dae4;
+            --accent:#c47400; --accent-ink:#15110a; --accent-soft:#fbeed4; --bad:#b3261e; --bad-soft:#fdecea;
+            --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+            --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+            color-scheme:light;
+          }
+          @media (prefers-color-scheme:dark){
+            :root{
+              --bg:#0f1117; --card:#181b25; --ink:#eceef5; --muted:#9aa1b5; --line:#2a2f3e;
+              --accent:#ffb020; --accent-ink:#1a1304; --accent-soft:#2b2412; --bad:#ff8a80; --bad-soft:#3a1d1b;
+              color-scheme:dark;
+            }
+          }
+          *{box-sizing:border-box}
+          [hidden]{display:none!important}
+          html,body{margin:0}
+          body{
+            background:var(--bg); color:var(--ink); font:16px/1.45 var(--sans);
+            padding:max(16px,env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) max(28px,env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
+          }
+          .app{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:14px}
+          .top{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:4px 2px}
+          .mark{display:flex;align-items:center;gap:10px;min-width:0}
+          .mark-dot{width:14px;height:14px;border-radius:3px;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+          h1{font-size:1.35rem;margin:0;letter-spacing:-.01em}
+          h2{font-size:.8rem;margin:6px 2px 0;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+          .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:12px;min-width:0}
+          .lbl{font-size:.85rem;font-weight:600;color:var(--muted)}
+          textarea{
+            width:100%;resize:vertical;min-height:104px;padding:12px;border-radius:10px;border:1px solid var(--line);
+            background:var(--bg);color:var(--ink);font:inherit;
+          }
+          textarea:focus-visible,button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+          .chips{display:flex;flex-wrap:wrap;gap:8px}
+          .chip{
+            border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:999px;padding:7px 13px;font:inherit;font-size:.9rem;cursor:pointer;
+          }
+          .chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+          .len{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+          .tc{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:.9rem;color:var(--ink)}
+          input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+          .primary{
+            border:0;border-radius:12px;background:var(--accent);color:var(--accent-ink);font:inherit;font-weight:700;padding:14px 16px;cursor:pointer;
+          }
+          .primary:disabled{opacity:.55;cursor:default}
+          .ghost,.btn{
+            border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:10px;padding:9px 14px;font:inherit;font-size:.92rem;cursor:pointer;text-decoration:none;display:inline-block;
+          }
+          .status-row{display:flex;align-items:center;gap:10px}
+          .status-row .tc{margin-left:auto}
+          .rec{width:10px;height:10px;border-radius:50%;background:var(--bad);animation:blink 1.2s steps(2,jump-none) infinite}
+          @keyframes blink{50%{opacity:.25}}
+          .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+          .bar i{display:block;height:100%;width:35%;background:var(--accent);border-radius:3px;animation:slide 1.6s ease-in-out infinite}
+          @keyframes slide{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
+          @media (prefers-reduced-motion:reduce){.rec,.bar i{animation:none}}
+          .muted{color:var(--muted);margin:0}
+          .small{font-size:.85rem}
+          .err{background:var(--bad-soft);border-color:var(--bad);color:var(--ink)}
+          .err p{margin:0}
+          video{width:100%;border-radius:10px;background:#000;max-height:60vh}
+          .actions{display:flex;flex-wrap:wrap;gap:8px}
+          ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+          li button{
+            width:100%;text-align:left;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:11px 14px;font:inherit;cursor:pointer;
+            display:flex;justify-content:space-between;gap:12px;align-items:baseline;
+          }
+          li .p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+          li .m{font-family:var(--mono);font-size:.8rem;color:var(--muted);flex:none}
+          .foot{padding:0 4px}
+          dialog{
+            border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);width:min(92vw,460px);padding:18px;
+          }
+          dialog::backdrop{background:rgba(0,0,0,.55)}
+          dialog form{display:flex;flex-direction:column;gap:12px}
+          dialog input[type=text],dialog input[type=password]{
+            width:100%;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:inherit;
+          }
+          .row{display:flex;gap:8px;justify-content:flex-end}
+          a{color:var(--accent)}
+          </style>
+          </head>
+          <body>
+          <main class="app">
+            <header class="top">
+              <div class="mark"><span class="mark-dot" aria-hidden="true"></span><h1>Clipsmith</h1></div>
+              <button class="ghost" id="open-settings" type="button">Settings</button>
+            </header>
+
+            <form id="form" class="card" autocomplete="off">
+              <label for="prompt" class="lbl">Describe your clip</label>
+              <textarea id="prompt" rows="4" maxlength="600" required placeholder="A red fox leaps through fresh snow at sunrise, soft light, slow motion"></textarea>
+              <div class="chips" role="group" aria-label="Style">
+                <button type="button" class="chip" aria-pressed="false" data-phrase="cinematic lighting, shallow depth of field">Cinematic</button>
+                <button type="button" class="chip" aria-pressed="false" data-phrase="3D cartoon style, bright colors">3D cartoon</button>
+                <button type="button" class="chip" aria-pressed="false" data-phrase="anime style, vivid colors">Anime</button>
+                <button type="button" class="chip" aria-pressed="false" data-phrase="timelapse">Timelapse</button>
+                <button type="button" class="chip" aria-pressed="false" data-phrase="aerial drone shot">Drone shot</button>
+              </div>
+              <div class="len">
+                <label for="secs" class="lbl">Clip length</label>
+                <output id="secs-out" for="secs" class="tc">3 s · 72 frames</output>
+              </div>
+              <input id="secs" type="range" min="1" max="6" step="1" value="3">
+              <button id="go" class="primary" type="submit">Generate video</button>
+            </form>
+
+            <section id="status" class="card" hidden aria-live="polite">
+              <div class="status-row"><span class="rec" aria-hidden="true"></span><strong id="status-title">Rendering</strong><span id="tc" class="tc">00:00</span></div>
+              <p id="status-msg" class="muted"></p>
+              <div class="bar" aria-hidden="true"><i></i></div>
+              <div class="actions"><button id="cancel" type="button" class="ghost">Cancel</button></div>
+            </section>
+
+            <section id="error" class="card err" hidden role="alert"><p id="error-msg"></p></section>
+
+            <section id="result" class="card" hidden>
+              <video id="player" controls playsinline loop preload="metadata"></video>
+              <div class="actions">
+                <a id="open-link" class="btn" target="_blank" rel="noopener">Open video</a>
+                <button id="copy" type="button" class="ghost">Copy link</button>
+              </div>
+              <p class="muted small">To keep a clip, open it in your browser, press and hold the video, and choose Download.</p>
+            </section>
+
+            <section id="history-wrap" hidden>
+              <h2>Recent clips</h2>
+              <ul id="history"></ul>
+              <p class="muted small" style="margin-top:8px">Links stop working when the free Space restarts, so save the clips you like.</p>
+            </section>
+
+            <p class="foot muted small">Free means shared: clips are a few seconds long, a render can take one to five minutes, and the free GPU has a daily quota.</p>
+          </main>
+
+          <dialog id="settings">
+            <form id="settings-form" method="dialog">
+              <strong>Settings</strong>
+              <label for="space" class="lbl">Video Space on Hugging Face</label>
+              <input id="space" type="text" list="spaces" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Lightricks/ltx-2">
+              <datalist id="spaces">
+                <option value="Lightricks/ltx-2"></option>
+                <option value="Lightricks/LTX-2-3"></option>
+              </datalist>
+              <label for="token" class="lbl">Hugging Face token (optional)</label>
+              <input id="token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="hf_...">
+              <p class="muted small">A free account token raises your daily GPU quota. Create one at huggingface.co/settings/tokens with Read access. It stays on this phone and is sent only to Hugging Face.</p>
+              <div class="row">
+                <button type="button" class="ghost" id="settings-cancel">Cancel</button>
+                <button type="button" class="primary" id="settings-save">Save</button>
+              </div>
+            </form>
+          </dialog>
+
+          <script>
+          (() => {
+          'use strict';
+          const $ = s => document.querySelector(s);
+          class UserError extends Error {}
+          const LS = {
+            get(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+            set(k, v){ try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+          };
+          const DEFAULT_SPACE = 'Lightricks/ltx-2';
+          let settings = Object.assign({ space: DEFAULT_SPACE, token: '' }, LS.get('clipsmith.settings', {}));
+          let history = LS.get('clipsmith.history', []);
+          let run = null;
+
+          function spaceBase(id){
+            id = (id || '').trim();
+            if (/^https?:\/\//i.test(id)) return id.replace(/\/+$/, '');
+            if (!/^[\w.-]+\/[\w.-]+$/.test(id)) throw new UserError('Enter a Space as owner/name in Settings.');
+            return 'https://' + id.toLowerCase().replace(/[\/_.]/g, '-') + '.hf.space';
+          }
+
+          function apiError(status, text){
+            if (/quota|exceeded|too many|rate/i.test(text) || status === 429) {
+              return new UserError('The free GPU quota is used up for now. It resets daily. You can wait, or add a free Hugging Face token in Settings for a bigger quota.');
+            }
+            if (status === 401 || status === 403) return new UserError('This Space needs a Hugging Face token. Add one in Settings.');
+            if (status === 502 || status === 503) return new UserError('The Space is waking up or busy. Wait a minute and try again.');
+            return new UserError('The Space returned an error (' + status + '). Try again, or pick another Space in Settings.');
+          }
+
+          async function getInfo(base, headers, signal){
+            for (const prefix of ['/gradio_api', '']) {
+              let res;
+              try { res = await fetch(base + prefix + '/info', { headers, signal }); }
+              catch (e) {
+                if (e.name === 'AbortError') throw e;
+                throw new UserError('Could not reach the Space. Check your internet connection, or pick another Space in Settings.');
+              }
+              if (res.status === 404) continue;
+              if (!res.ok) throw apiError(res.status, '');
+              try { return { info: await res.json(), prefix }; }
+              catch (e) { throw new UserError('The Space is still starting up. Wait a minute and try again.'); }
+            }
+            throw new UserError('That Space does not look like a Gradio app. Pick another one in Settings.');
+          }
+
+          function pickEndpoint(info){
+            const eps = info.named_endpoints || {};
+            const names = Object.keys(eps);
+            const hasPrompt = n => (eps[n].parameters || []).some(p => /prompt/i.test(p.parameter_name || p.label || ''));
+            const name = names.find(n => n === '/generate_video') || names.find(n => /video/i.test(n) && hasPrompt(n)) || names.find(hasPrompt);
+            if (!name) throw new UserError('That Space has no text-to-video endpoint I can use. Pick another one in Settings.');
+            return { name: name.replace(/^\//, ''), params: eps[name].parameters || [] };
+          }
+
+          function valueFor(p, ctx){
+            const n = String(p.parameter_name || p.label || '').toLowerCase();
+            if (n === 'prompt') return ctx.prompt;
+            if (n === 'duration' || n === 'duration_seconds' || n === 'seconds') return ctx.seconds;
+            if (n === 'enhance_prompt' || n === 'randomize_seed') return true;
+            if (/image|img|first_frame|last_frame|start_frame|end_frame/.test(n)) return null;
+            return p.parameter_has_default ? p.parameter_default : null;
+          }
+
+          function findVideo(out, base, prefix){
+            const list = Array.isArray(out) ? out : [out];
+            for (const item of list) {
+              const v = item && typeof item === 'object' ? (item.video || item) : null;
+              if (v && (v.url || v.path)) {
+                if (typeof v.url === 'string' && /^https:\/\//.test(v.url)) return v.url;
+                if (v.path) return base + prefix + '/file=' + v.path;
+              }
+            }
+            throw new UserError('The Space finished but returned no video. Try again.');
+          }
+
+          async function generate(opts){
+            const { base, token, prompt, seconds, signal, onStatus } = opts;
+            const headers = token ? { Authorization: 'Bearer ' + token } : {};
+            onStatus('Contacting the free GPU Space…');
+            const { info, prefix } = await getInfo(base, headers, signal);
+            const ep = pickEndpoint(info);
+            const data = ep.params.map(p => valueFor(p, { prompt, seconds }));
+            let post;
+            try {
+              post = await fetch(base + prefix + '/call/' + ep.name, {
+                method: 'POST', headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+                body: JSON.stringify({ data }), signal
+              });
+            } catch (e) {
+              if (e.name === 'AbortError') throw e;
+              throw new UserError('Could not reach the Space. Check your internet connection.');
+            }
+            if (!post.ok) throw apiError(post.status, await post.text().catch(() => ''));
+            const { event_id } = await post.json();
+            onStatus('In the queue for a free GPU. This can take a few minutes.');
+            const res = await fetch(base + prefix + '/call/' + ep.name + '/' + event_id, { headers, signal });
+            if (!res.ok || !res.body) throw apiError(res.status, '');
+            const reader = res.body.getReader();
+            const dec = new TextDecoder();
+            let buf = '';
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buf += dec.decode(value, { stream: true }).replace(/\r\n/g, '\n');
+              let i;
+              while ((i = buf.indexOf('\n\n')) >= 0) {
+                const block = buf.slice(0, i); buf = buf.slice(i + 2);
+                let ev = 'message'; const parts = [];
+                for (const line of block.split('\n')) {
+                  if (line.startsWith('event:')) ev = line.slice(6).trim();
+                  else if (line.startsWith('data:')) parts.push(line.slice(5).replace(/^ /, ''));
+                }
+                const raw = parts.join('\n');
+                if (ev === 'generating') onStatus('Rendering on the GPU…');
+                else if (ev === 'error') throw apiError(500, raw);
+                else if (ev === 'complete') {
+                  let out; try { out = JSON.parse(raw); } catch (e) { out = null; }
+                  return findVideo(out, base, prefix);
+                }
+              }
+            }
+            throw new UserError('The connection closed before the video was ready. Try again.');
+          }
+
+          /* ---------- UI ---------- */
+          const el = {
+            form: $('#form'), prompt: $('#prompt'), secs: $('#secs'), secsOut: $('#secs-out'), go: $('#go'),
+            status: $('#status'), statusMsg: $('#status-msg'), tc: $('#tc'), cancel: $('#cancel'),
+            error: $('#error'), errorMsg: $('#error-msg'),
+            result: $('#result'), player: $('#player'), openLink: $('#open-link'), copy: $('#copy'),
+            histWrap: $('#history-wrap'), hist: $('#history'),
+            dlg: $('#settings'), space: $('#space'), token: $('#token')
+          };
+
+          function updateLen(){
+            const s = Number(el.secs.value);
+            el.secsOut.textContent = s + ' s · ' + (s * 24) + ' frames';
+          }
+          el.secs.addEventListener('input', updateLen);
+          updateLen();
+
+          document.querySelectorAll('.chip').forEach(b => b.addEventListener('click', () => {
+            b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+          }));
+
+          function fmt(t){ const m = Math.floor(t / 60), s = t % 60; return String(m).padStart(2, '0') + ':' + String(s).padStart(2, '0'); }
+
+          function showResult(url){
+            el.player.src = url;
+            el.openLink.href = url;
+            el.result.hidden = false;
+            el.player.load();
+            const p = el.player.play(); if (p && p.catch) p.catch(() => {});
+          }
+
+          function renderHistory(){
+            el.hist.textContent = '';
+            history.forEach(h => {
+              const li = document.createElement('li');
+              const b = document.createElement('button'); b.type = 'button';
+              const p = document.createElement('span'); p.className = 'p'; p.textContent = h.prompt;
+              const m = document.createElement('span'); m.className = 'm'; m.textContent = h.seconds + ' s';
+              b.append(p, m);
+              b.addEventListener('click', () => { el.error.hidden = true; showResult(h.url); el.result.scrollIntoView({ behavior: 'smooth' }); });
+              li.append(b); el.hist.append(li);
+            });
+            el.histWrap.hidden = history.length === 0;
+          }
+          renderHistory();
+
+          function stopRun(){
+            if (!run) return;
+            clearInterval(run.timer);
+            run = null;
+            el.status.hidden = true;
+            el.go.disabled = false;
+          }
+
+          el.form.addEventListener('submit', async ev => {
+            ev.preventDefault();
+            if (run) return;
+            el.error.hidden = true;
+            const styles = [...document.querySelectorAll('.chip[aria-pressed="true"]')].map(b => b.dataset.phrase);
+            const prompt = [el.prompt.value.trim(), ...styles].filter(Boolean).join(', ');
+            if (!prompt) return;
+            const seconds = Number(el.secs.value);
+            const ctrl = new AbortController();
+            const started = Date.now();
+            run = { ctrl, timer: setInterval(() => { el.tc.textContent = fmt(Math.floor((Date.now() - started) / 1000)); }, 1000) };
+            el.tc.textContent = '00:00';
+            el.go.disabled = true;
+            el.status.hidden = false;
+            const guard = setTimeout(() => ctrl.abort(), 10 * 60 * 1000);
+            try {
+              const url = await generate({
+                base: spaceBase(settings.space), token: settings.token.trim(), prompt, seconds, signal: ctrl.signal,
+                onStatus: m => { el.statusMsg.textContent = m; }
+              });
+              showResult(url);
+              history = [{ prompt: el.prompt.value.trim() || prompt, url, seconds, at: Date.now() }, ...history].slice(0, 6);
+              LS.set('clipsmith.history', history);
+              renderHistory();
+              el.result.scrollIntoView({ behavior: 'smooth' });
+            } catch (e) {
+              if (e.name === 'AbortError') {
+                el.errorMsg.textContent = 'Stopped. Nothing was saved.';
+              } else if (e instanceof UserError) {
+                el.errorMsg.textContent = e.message;
+              } else {
+                el.errorMsg.textContent = 'Something went wrong while generating. Try again in a minute.';
+              }
+              el.error.hidden = false;
+            } finally {
+              clearTimeout(guard);
+              stopRun();
+            }
+          });
+
+          el.cancel.addEventListener('click', () => { if (run) run.ctrl.abort(); });
+
+          el.copy.addEventListener('click', async () => {
+            const url = el.openLink.href;
+            try { await navigator.clipboard.writeText(url); el.copy.textContent = 'Copied'; }
+            catch (e) { el.copy.textContent = 'Press and hold the link to copy'; }
+            setTimeout(() => { el.copy.textContent = 'Copy link'; }, 2000);
+          });
+
+          /* settings */
+          function openSettings(){
+            el.space.value = settings.space;
+            el.token.value = settings.token;
+            if (el.dlg.showModal) el.dlg.showModal(); else el.dlg.setAttribute('open', '');
+          }
+          function closeSettings(){ if (el.dlg.close) el.dlg.close(); else el.dlg.removeAttribute('open'); }
+          $('#open-settings').addEventListener('click', openSettings);
+          $('#settings-cancel').addEventListener('click', closeSettings);
+          $('#settings-save').addEventListener('click', () => {
+            settings = { space: el.space.value.trim() || DEFAULT_SPACE, token: el.token.value.trim() };
+            LS.set('clipsmith.settings', settings);
+            closeSettings();
+          });
+          })();
+          </script>
+          </body>
+          </html>
+          CLIPSMITH_HTML_END
+          cat > package.json <<'CLIPSMITH_PKG_END'
+          {"name":"clipsmith","version":"1.0.0","private":true}
+          CLIPSMITH_PKG_END
+          cat > capacitor.config.json <<'CLIPSMITH_CFG_END'
+          {"appId":"com.clipsmith.app","appName":"Clipsmith","webDir":"www","android":{"adjustMarginsForEdgeToEdge":"auto"}}
+          CLIPSMITH_CFG_END
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+      - name: Accept Android licenses
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+      - name: Build the APK
+        working-directory: clipsmith/android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Collect the APK
+        run: cp clipsmith/android/app/build/outputs/apk/debug/app-debug.apk Clipsmith.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Clipsmith-apk
+          path: Clipsmith.apk
+      - name: Publish a release with the APK
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "build-${{ github.run_number }}" Clipsmith.apk --repo "${{ github.repository }}" --title "Clipsmith build ${{ github.run_number }}" --notes "Debug build. Download Clipsmith.apk and install it on Android."
